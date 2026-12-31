@@ -230,11 +230,11 @@ def build_prompt(candidate: dict) -> str:
         f"分类：{candidate['category']}\n"
         f"难度：{candidate['difficulty']}（{DIFFICULTY_GUIDANCE[candidate['difficulty']]}）\n"
         f"问题：{candidate['question']}\n\n"
-        "请返回 JSON 对象，字段如下：\n"
-        '{"answer": "中文答案，先结论再步骤/原理/注意事项，约500-800字", '
-        '"code": "可直接复制的代码、配置、模板或清单；接单类可为话术/表格模板", '
-        '"exercise": "一个动手练习，含明确完成标准", '
-        '"tags": ["3-6个检索标签"]}\n'
+        "请严格按下面四个小节输出（小节标题原样保留，不要输出 JSON）：\n"
+        "【答案】中文答案，先结论再步骤/原理/注意事项，约500-800字\n"
+        "【代码】可直接复制的代码、配置、模板或清单；接单类可为话术/表格模板\n"
+        "【练习】一个动手练习，含明确完成标准\n"
+        "【标签】3-6个检索标签，逗号分隔\n"
         "要求：答案脱离上下文可读；代码优先原生 HTML/CSS/JavaScript 或 Python 标准库，"
         "确需第三方库时写清安装方式；至少给出一个可验证点。"
     )
