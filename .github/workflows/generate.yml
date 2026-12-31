@@ -1,0 +1,66 @@
+name: Generate knowledge entries
+
+# 只手动触发：每批跑多少、花多少 Token，都由触发时填写的输入决定。
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "本批最多生成条数（试跑填 100）"
+        required: true
+        default: "100"
+        type: string
+      token_budget:
+        description: "本批 Token 上限（试跑约 250000）"
+        required: true
+        default: "250000"
+        type: string
+
+# 同一时间只允许一个生成任务，避免两个批次同时写 data/ 互相覆盖。
+concurrency:
+  group: knowledge-generate
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate entries
+        env:
+          # Key 只从仓库 Secrets 读取，绝不写进代码或日志。
+          SCNET_API_KEY: ${{ secrets.SCNET_API_KEY }}
+          LIMIT: ${{ inputs.limit }}
+          TOKEN_BUDGET: ${{ inputs.token_budget }}
+        run: |
+          python3 generate.py \
+            --limit "$LIMIT" \
+            --token-budget "$TOKEN_BUDGET" \
+            --resume \
+            --concurrency 1 \
+            --output data/entries.jsonl
+
+      - name: Quality check
+        run: python3 quality_check.py data/entries.jsonl --sample 10
+
+      - name: Commit data back
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "data/ 无变化，不提交。"
+          else
+            git commit -m "data: generate knowledge entries (limit=${{ inputs.limit }})"
+            git push
+          fi
