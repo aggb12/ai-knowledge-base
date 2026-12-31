@@ -43,11 +43,11 @@ jobs:
           LIMIT: ${{ inputs.limit }}
           TOKEN_BUDGET: ${{ inputs.token_budget }}
         run: |
-          python3 generate.py \
+          python3 -u generate.py \
             --limit "$LIMIT" \
             --token-budget "$TOKEN_BUDGET" \
             --resume \
-            --concurrency 1 \
+            --concurrency 4 \
             --output data/entries.jsonl
 
       - name: Quality check
