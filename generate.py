@@ -279,7 +279,21 @@ def parse_content(content: str) -> dict:
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         raise ValueError(f"模型返回中没有 JSON 对象，原文前200字：{text[:200]!r}")
-    parsed = json.loads(text[start:end + 1])
+    snippet = text[start:end + 1]
+    try:
+        parsed = json.loads(snippet)
+    except json.JSONDecodeError:
+        # GLM 常返回近似 JSON：无引号键、单引号、尾随逗号。逐级容错修复。
+        repaired = re.sub(r"([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:", r'\1"\2":', snippet)
+        repaired = re.sub(r",\s*([}\]])", r"\1", repaired)
+        try:
+            parsed = json.loads(repaired)
+        except json.JSONDecodeError:
+            import ast
+            try:
+                parsed = ast.literal_eval(snippet)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError(f"JSON 解析失败：{exc}，原文前300字：{snippet[:300]!r}") from exc
     if not isinstance(parsed, dict):
         raise ValueError("模型返回不是 JSON 对象")
     return parsed
