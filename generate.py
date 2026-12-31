@@ -152,7 +152,7 @@ DIFFICULTY_GUIDANCE = {
 
 SYSTEM_PROMPT = (
     "你是一名严谨的中文技术作者，为「AI自动化+前端」知识库写结构化条目。"
-    "只输出一个 JSON 对象，不要输出 Markdown 代码围栏或额外解释。"
+    "按【答案】【代码】【练习】【标签】四个小节输出，不要输出 JSON，不要在小节之外写解释。"
     "不编造不存在的 API、价格、政策或工具功能；不确定处写明以官方文档/控制台为准及核验方法。"
     "不生成代写代考、刷量、绕过平台规则、抓取他人隐私数据等违规内容。"
 )
@@ -274,6 +274,17 @@ def call_api(base_url: str, model: str, api_key: str, prompt: str,
 
 def parse_content(content: str) -> dict:
     text = (content or "").strip()
+    # GLM 思考文本会混在正文前：取最后一次出现的【答案】起的小节段。
+    idx = text.rfind("【答案】")
+    if idx >= 0:
+        section = text[idx:]
+        parts = re.split(r"【(答案|代码|练习|标签)】", section)
+        fields = {}
+        for i in range(1, len(parts) - 1, 2):
+            fields[parts[i]] = parts[i + 1].strip()
+        if fields.get("答案") and fields.get("代码"):
+            return {"answer": fields.get("答案", ""), "code": fields.get("代码", ""),
+                    "exercise": fields.get("练习", ""), "tags": fields.get("标签", "")}
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
     start, end = text.find("{"), text.rfind("}")
@@ -393,13 +404,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--resume", action="store_true",
                         help="断点续跑：跳过输出文件中已有的问题")
     parser.add_argument("--output", default=DEFAULT_OUTPUT, help=f"输出 JSONL 路径（默认 {DEFAULT_OUTPUT}）")
-    parser.add_argument("--concurrency", type=int, default=1,
+    parser.add_argument("--concurrency", type=int, default=4,
                         help="并发数（默认 1 串行；确认稳定后可设 2-3）")
     parser.add_argument("--interval", type=float, default=0.5,
                         help="两次请求之间的最小间隔秒数（默认 0.5）")
     parser.add_argument("--max-retries", type=int, default=3, help="单条失败重试上限（默认 3）")
-    parser.add_argument("--max-tokens", type=int, default=2400, help="单条输出 Token 上限（默认 1600）")
-    parser.add_argument("--timeout", type=float, default=60.0, help="单次请求超时秒数（默认 120）")
+    parser.add_argument("--max-tokens", type=int, default=6000, help="单条输出 Token 上限（默认 1600）")
+    parser.add_argument("--timeout", type=float, default=90.0, help="单次请求超时秒数（默认 120）")
     parser.add_argument("--seed", type=int, default=20261231, help="选题随机种子（默认固定，便于复现）")
     parser.add_argument("--model", default=os.environ.get("SCNET_MODEL", DEFAULT_MODEL),
                         help=f"模型名（默认 {DEFAULT_MODEL}，可用环境变量 SCNET_MODEL 覆盖）")
