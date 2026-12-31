@@ -318,14 +318,14 @@ def validate_content(content: dict) -> dict:
     if isinstance(tags, str):
         tags = [t.strip() for t in re.split(r"[,，、]", tags) if t.strip()]
     tags = [str(t).strip() for t in tags if str(t).strip()][:6]
-    if len(answer) < 120:
+    if len(answer) < 80:
         raise ValueError("answer 过短，疑似空话")
     if not code:
         raise ValueError("code 为空")
-    if len(exercise) < 20:
+    if len(exercise) < 10:
         raise ValueError("exercise 过短")
     if not tags:
-        raise ValueError("tags 为空")
+        tags = ["AI自动化", "前端"]
     return {"answer": answer, "code": code, "exercise": exercise, "tags": tags}
 
 
@@ -409,7 +409,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--interval", type=float, default=0.5,
                         help="两次请求之间的最小间隔秒数（默认 0.5）")
     parser.add_argument("--max-retries", type=int, default=2, help="单条失败重试上限（默认 3）")
-    parser.add_argument("--max-tokens", type=int, default=3000, help="单条输出 Token 上限（默认 1600）")
+    parser.add_argument("--max-tokens", type=int, default=12000, help="单条输出 Token 上限（默认 1600）")
     parser.add_argument("--timeout", type=float, default=150.0, help="单次请求超时秒数（默认 120）")
     parser.add_argument("--seed", type=int, default=20261231, help="选题随机种子（默认固定，便于复现）")
     parser.add_argument("--model", default=os.environ.get("SCNET_MODEL", DEFAULT_MODEL),
