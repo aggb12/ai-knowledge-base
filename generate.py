@@ -408,9 +408,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="并发数（默认 1 串行；确认稳定后可设 2-3）")
     parser.add_argument("--interval", type=float, default=0.5,
                         help="两次请求之间的最小间隔秒数（默认 0.5）")
-    parser.add_argument("--max-retries", type=int, default=3, help="单条失败重试上限（默认 3）")
-    parser.add_argument("--max-tokens", type=int, default=6000, help="单条输出 Token 上限（默认 1600）")
-    parser.add_argument("--timeout", type=float, default=90.0, help="单次请求超时秒数（默认 120）")
+    parser.add_argument("--max-retries", type=int, default=2, help="单条失败重试上限（默认 3）")
+    parser.add_argument("--max-tokens", type=int, default=4000, help="单条输出 Token 上限（默认 1600）")
+    parser.add_argument("--timeout", type=float, default=45.0, help="单次请求超时秒数（默认 120）")
     parser.add_argument("--seed", type=int, default=20261231, help="选题随机种子（默认固定，便于复现）")
     parser.add_argument("--model", default=os.environ.get("SCNET_MODEL", DEFAULT_MODEL),
                         help=f"模型名（默认 {DEFAULT_MODEL}，可用环境变量 SCNET_MODEL 覆盖）")
