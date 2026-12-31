@@ -251,6 +251,9 @@ def call_api(base_url: str, model: str, api_key: str, prompt: str,
         ],
         "temperature": 0.7,
         "max_tokens": max_tokens,
+        # GLM 思考模式会把正文放进 reasoning_content、content 为空，关掉思考只要 JSON。
+        "enable_thinking": False,
+        "thinking": {"type": "disabled"},
     }
     request = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions",
@@ -263,7 +266,8 @@ def call_api(base_url: str, model: str, api_key: str, prompt: str,
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         data = json.loads(response.read().decode("utf-8"))
-    content = data["choices"][0]["message"]["content"]
+    message = data["choices"][0]["message"]
+    content = message.get("content") or message.get("reasoning_content") or ""
     usage = data.get("usage") or {}
     return parse_content(content), usage
 
@@ -274,7 +278,7 @@ def parse_content(content: str) -> dict:
     text = re.sub(r"\s*```$", "", text)
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
-        raise ValueError("模型返回中没有 JSON 对象")
+        raise ValueError(f"模型返回中没有 JSON 对象，原文前200字：{text[:200]!r}")
     parsed = json.loads(text[start:end + 1])
     if not isinstance(parsed, dict):
         raise ValueError("模型返回不是 JSON 对象")
@@ -380,8 +384,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--interval", type=float, default=0.5,
                         help="两次请求之间的最小间隔秒数（默认 0.5）")
     parser.add_argument("--max-retries", type=int, default=3, help="单条失败重试上限（默认 3）")
-    parser.add_argument("--max-tokens", type=int, default=1600, help="单条输出 Token 上限（默认 1600）")
-    parser.add_argument("--timeout", type=float, default=120.0, help="单次请求超时秒数（默认 120）")
+    parser.add_argument("--max-tokens", type=int, default=2400, help="单条输出 Token 上限（默认 1600）")
+    parser.add_argument("--timeout", type=float, default=60.0, help="单次请求超时秒数（默认 120）")
     parser.add_argument("--seed", type=int, default=20261231, help="选题随机种子（默认固定，便于复现）")
     parser.add_argument("--model", default=os.environ.get("SCNET_MODEL", DEFAULT_MODEL),
                         help=f"模型名（默认 {DEFAULT_MODEL}，可用环境变量 SCNET_MODEL 覆盖）")
@@ -464,6 +468,12 @@ def main(argv: list[str] | None = None) -> int:
                         entry, used = future.result()
                     except RuntimeError as exc:
                         failed += 1
+                        if generated == 0 and failed >= 5:
+                            print("连续5条失败且0成功，判定接口/解析有系统性问题，提前停止本批。", file=sys.stderr)
+                            for pending in futures:
+                                pending.cancel()
+                            futures.clear()
+                            break
                         print(f"失败 [{candidate['category']}] {candidate['question'][:40]}…：{exc}")
                         if "HTTP 401" in str(exc) or "HTTP 403" in str(exc):
                             print("鉴权失败，停止本批生成。", file=sys.stderr)
