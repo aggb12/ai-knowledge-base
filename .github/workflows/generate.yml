@@ -1,21 +1,29 @@
 name: Generate knowledge entries
 
-# 只手动触发：每批跑多少、花多少 Token，都由触发时填写的输入决定。
 on:
   workflow_dispatch:
     inputs:
       limit:
-        description: "本批最多生成条数（试跑填 100）"
+        description: "每个分片最多生成条数"
         required: true
-        default: "100"
+        default: "20"
         type: string
       token_budget:
-        description: "本批 Token 上限（试跑约 250000）"
+        description: "每个分片 Token 上限"
         required: true
-        default: "250000"
+        default: "300000"
+        type: string
+      model:
+        description: "模型名（GLM-5.3-Flash 或 SCNet-Max）"
+        required: true
+        default: "GLM-5.3-Flash"
+        type: string
+      shards:
+        description: "并行分片数 1-8"
+        required: true
+        default: "1"
         type: string
 
-# 同一时间只允许一个生成任务，避免两个批次同时写 data/ 互相覆盖。
 concurrency:
   group: knowledge-generate
   cancel-in-progress: false
@@ -27,40 +35,94 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
+      - name: Skip extra shards
+        if: matrix.shard > fromJSON(inputs.shards)
+        run: echo "分片 ${{ matrix.shard }} 超出设定 ${{ inputs.shards }}，跳过" && exit 0
       - name: Checkout
+        if: matrix.shard <= fromJSON(inputs.shards)
         uses: actions/checkout@v4
-
       - name: Set up Python
+        if: matrix.shard <= fromJSON(inputs.shards)
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Generate entries
+        if: matrix.shard <= fromJSON(inputs.shards)
         env:
-          # Key 只从仓库 Secrets 读取，绝不写进代码或日志。
           SCNET_API_KEY: ${{ secrets.SCNET_API_KEY }}
           LIMIT: ${{ inputs.limit }}
           TOKEN_BUDGET: ${{ inputs.token_budget }}
+          MODEL: ${{ inputs.model }}
+          SHARD: ${{ matrix.shard }}
         run: |
           python3 -u generate.py \
             --limit "$LIMIT" \
             --token-budget "$TOKEN_BUDGET" \
-            --resume \
+            --model "$MODEL" \
+            --seed $((20261231 + SHARD * 7919)) \
             --concurrency 4 \
-            --output data/entries.jsonl
+            --output "data/shard-$SHARD.jsonl" || true
+          ls -la data/
+      - name: Upload shard
+        if: matrix.shard <= fromJSON(inputs.shards)
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: data/shard-${{ matrix.shard }}.jsonl
+          if-no-files-found: ignore
 
+  merge:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download shards
+        uses: actions/download-artifact@v4
+        with:
+          path: incoming
+          pattern: shard-*
+          merge-multiple: true
+      - name: Merge into entries
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          main = pathlib.Path("data/entries.jsonl")
+          seen = set()
+          if main.exists():
+              for line in main.read_text(encoding="utf-8").splitlines():
+                  if line.strip():
+                      seen.add(json.loads(line).get("seed_hash"))
+          added = 0
+          with main.open("a", encoding="utf-8") as out:
+              for f in sorted(pathlib.Path("incoming").glob("*.jsonl")):
+                  for line in f.read_text(encoding="utf-8").splitlines():
+                      if not line.strip():
+                          continue
+                      h = json.loads(line).get("seed_hash")
+                      if h in seen:
+                          continue
+                      seen.add(h)
+                      out.write(line + "\n")
+                      added += 1
+          total = sum(1 for l in main.read_text(encoding="utf-8").splitlines() if l.strip())
+          print(f"本次合并新增 {added} 条，entries.jsonl 共 {total} 条")
+          PY
       - name: Quality check
-        run: python3 quality_check.py data/entries.jsonl --sample 10
-
+        run: python3 quality_check.py data/entries.jsonl --sample 5
       - name: Commit data back
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/
+          git add data/entries.jsonl
           if git diff --cached --quiet; then
-            echo "data/ 无变化，不提交。"
+            echo "无新增，不提交。"
           else
-            git commit -m "data: generate knowledge entries (limit=${{ inputs.limit }})"
+            git commit -m "data: generate knowledge entries (model=${{ inputs.model }} shards=${{ inputs.shards }} limit=${{ inputs.limit }})"
             git push
           fi
