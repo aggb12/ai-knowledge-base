@@ -23,6 +23,11 @@ on:
         required: true
         default: "1"
         type: string
+      seed_offset:
+        description: "种子批次偏移（每批加100000，避免重复选题）"
+        required: true
+        default: "0"
+        type: string
 
 concurrency:
   group: knowledge-generate
@@ -64,7 +69,7 @@ jobs:
             --limit "$LIMIT" \
             --token-budget "$TOKEN_BUDGET" \
             --model "$MODEL" \
-            --seed $((20261231 + SHARD * 7919)) \
+            --seed $((20261231 + ${{ inputs.seed_offset }} + SHARD * 7919)) \
             --concurrency 4 \
             --output "data/shard-$SHARD.jsonl" || true
           ls -la data/
