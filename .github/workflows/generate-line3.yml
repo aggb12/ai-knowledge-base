@@ -1,0 +1,148 @@
+name: Generate knowledge entries (line3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "每个分片最多生成条数"
+        required: true
+        default: "20"
+        type: string
+      token_budget:
+        description: "每个分片 Token 上限"
+        required: true
+        default: "300000"
+        type: string
+      model:
+        description: "模型名（GLM-5.3-Flash 或 SCNet-Max）"
+        required: true
+        default: "GLM-5.3-Flash"
+        type: string
+      shards:
+        description: "并行分片数 1-8"
+        required: true
+        default: "1"
+        type: string
+      base_url:
+        description: "OpenAI兼容接口地址"
+        required: true
+        default: ""
+        type: string
+      seed_offset:
+        description: "种子批次偏移（每批加100000，避免重复选题）"
+        required: true
+        default: "0"
+        type: string
+
+concurrency:
+  group: knowledge-generate-line3
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Skip extra shards
+        if: matrix.shard > fromJSON(inputs.shards)
+        run: echo "分片 ${{ matrix.shard }} 超出设定 ${{ inputs.shards }}，跳过" && exit 0
+      - name: Checkout
+        if: matrix.shard <= fromJSON(inputs.shards)
+        uses: actions/checkout@v4
+      - name: Set up Python
+        if: matrix.shard <= fromJSON(inputs.shards)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate entries
+        if: matrix.shard <= fromJSON(inputs.shards)
+        env:
+          SCNET_API_KEY: ${{ secrets.TOKENPLAN_API_KEY }}
+          LIMIT: ${{ inputs.limit }}
+          TOKEN_BUDGET: ${{ inputs.token_budget }}
+          MODEL: ${{ inputs.model }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -u generate.py \
+            --limit "$LIMIT" \
+            --token-budget "$TOKEN_BUDGET" \
+            --model "$MODEL" \
+            --base-url "${{ inputs.base_url }}" \
+            --seed $((20261231 + ${{ inputs.seed_offset }} + SHARD * 7919)) \
+            --concurrency 4 \
+            --output "data/shard-$SHARD.jsonl" || true
+          ls -la data/
+      - name: Upload shard
+        if: matrix.shard <= fromJSON(inputs.shards)
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: data/shard-${{ matrix.shard }}.jsonl
+          if-no-files-found: ignore
+
+  merge:
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download shards
+        uses: actions/download-artifact@v4
+        with:
+          path: incoming
+          pattern: shard-*
+          merge-multiple: true
+      - name: Merge into entries
+        env:
+          SEED_OFFSET: ${{ inputs.seed_offset }}
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, os
+          data = pathlib.Path("data")
+          # 一次性拆分过大的 entries.jsonl 为 parts/part-XXX.jsonl（每份约4000条）
+          main = data / "entries.jsonl"
+          parts = data / "parts"; parts.mkdir(exist_ok=True)
+          if main.exists() and main.stat().st_size > 50_000_000:
+              lines = [l for l in main.read_text(encoding="utf-8").splitlines() if l.strip()]
+              for i in range(0, len(lines), 4000):
+                  (parts / f"part-{i//4000+1:03d}.jsonl").write_text("\n".join(lines[i:i+4000]) + "\n", encoding="utf-8")
+              main.unlink()
+              print(f"已拆分 entries.jsonl：{len(lines)} 条 -> {(len(lines)+3999)//4000} 份")
+          seen = set(); total = 0
+          for f in sorted(data.rglob("*.jsonl")):
+              if "incoming" in f.parts: continue
+              for line in f.read_text(encoding="utf-8").splitlines():
+                  if line.strip():
+                      seen.add(json.loads(line).get("seed_hash")); total += 1
+          batches = data / "batches"; batches.mkdir(exist_ok=True)
+          out_path = batches / f"batch-line3-{os.environ.get('SEED_OFFSET','0')}.jsonl"
+          added = 0
+          with out_path.open("a", encoding="utf-8") as out:
+              for f in sorted(pathlib.Path("incoming").glob("*.jsonl")):
+                  for line in f.read_text(encoding="utf-8").splitlines():
+                      if not line.strip(): continue
+                      h = json.loads(line).get("seed_hash")
+                      if h in seen: continue
+                      seen.add(h); out.write(line + "\n"); added += 1
+          print(f"本次合并新增 {added} 条，总条数 {total + added} 条，写入 {out_path}")
+          PY
+      - name: Quality check
+        run: python3 quality_check.py data/batches/batch-line3-${{ inputs.seed_offset }}.jsonl --sample 5 || true
+      - name: Commit data back
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A data/
+          if git diff --cached --quiet; then
+            echo "无新增，不提交。"
+          else
+            git commit -m "data: generate knowledge entries (model=${{ inputs.model }} shards=${{ inputs.shards }} limit=${{ inputs.limit }})"
+            git push
+          fi
