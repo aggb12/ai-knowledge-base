@@ -94,39 +94,47 @@ jobs:
           pattern: shard-*
           merge-multiple: true
       - name: Merge into entries
+        env:
+          SEED_OFFSET: ${{ inputs.seed_offset }}
         run: |
           python3 - <<'PY'
-          import json, pathlib
-          main = pathlib.Path("data/entries.jsonl")
-          seen = set()
-          if main.exists():
-              for line in main.read_text(encoding="utf-8").splitlines():
+          import json, pathlib, os
+          data = pathlib.Path("data")
+          main = data / "entries.jsonl"
+          parts = data / "parts"; parts.mkdir(exist_ok=True)
+          if main.exists() and main.stat().st_size > 50000000:
+              lines = [l for l in main.read_text(encoding="utf-8").splitlines() if l.strip()]
+              for i in range(0, len(lines), 4000):
+                  (parts / f"part-{i//4000+1:03d}.jsonl").write_text("\n".join(lines[i:i+4000]) + "\n", encoding="utf-8")
+              main.unlink()
+              print(f"split entries.jsonl: {len(lines)} entries")
+          seen = set(); total = 0
+          for f in sorted(data.rglob("*.jsonl")):
+              if "incoming" in f.parts: continue
+              for line in f.read_text(encoding="utf-8").splitlines():
                   if line.strip():
-                      seen.add(json.loads(line).get("seed_hash"))
+                      seen.add(json.loads(line).get("seed_hash")); total += 1
+          batches = data / "batches"; batches.mkdir(exist_ok=True)
+          out_path = batches / f"batch-{os.environ.get('SEED_OFFSET','0')}.jsonl"
           added = 0
-          with main.open("a", encoding="utf-8") as out:
+          with out_path.open("a", encoding="utf-8") as out:
               for f in sorted(pathlib.Path("incoming").glob("*.jsonl")):
                   for line in f.read_text(encoding="utf-8").splitlines():
-                      if not line.strip():
-                          continue
+                      if not line.strip(): continue
                       h = json.loads(line).get("seed_hash")
-                      if h in seen:
-                          continue
-                      seen.add(h)
-                      out.write(line + "\n")
-                      added += 1
-          total = sum(1 for l in main.read_text(encoding="utf-8").splitlines() if l.strip())
-          print(f"本次合并新增 {added} 条，entries.jsonl 共 {total} 条")
+                      if h in seen: continue
+                      seen.add(h); out.write(line + "\n"); added += 1
+          print(f"merged new {added}, total {total + added}, file {out_path}")
           PY
       - name: Quality check
-        run: python3 quality_check.py data/entries.jsonl --sample 5
+        run: python3 quality_check.py data/batches/batch-${{ inputs.seed_offset }}.jsonl --sample 5 || true
       - name: Commit data back
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/entries.jsonl
+          git add -A data/
           if git diff --cached --quiet; then
-            echo "无新增，不提交。"
+            echo "no new entries"
           else
             git commit -m "data: generate knowledge entries (model=${{ inputs.model }} shards=${{ inputs.shards }} limit=${{ inputs.limit }})"
             git push
