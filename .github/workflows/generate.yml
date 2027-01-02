@@ -100,14 +100,15 @@ jobs:
           python3 - <<'PY'
           import json, pathlib, os
           data = pathlib.Path("data")
+          # 一次性拆分过大的 entries.jsonl 为 parts/part-XXX.jsonl（每份约4000条）
           main = data / "entries.jsonl"
           parts = data / "parts"; parts.mkdir(exist_ok=True)
-          if main.exists() and main.stat().st_size > 50000000:
+          if main.exists() and main.stat().st_size > 50_000_000:
               lines = [l for l in main.read_text(encoding="utf-8").splitlines() if l.strip()]
               for i in range(0, len(lines), 4000):
                   (parts / f"part-{i//4000+1:03d}.jsonl").write_text("\n".join(lines[i:i+4000]) + "\n", encoding="utf-8")
               main.unlink()
-              print(f"split entries.jsonl: {len(lines)} entries")
+              print(f"已拆分 entries.jsonl：{len(lines)} 条 -> {(len(lines)+3999)//4000} 份")
           seen = set(); total = 0
           for f in sorted(data.rglob("*.jsonl")):
               if "incoming" in f.parts: continue
@@ -124,7 +125,7 @@ jobs:
                       h = json.loads(line).get("seed_hash")
                       if h in seen: continue
                       seen.add(h); out.write(line + "\n"); added += 1
-          print(f"merged new {added}, total {total + added}, file {out_path}")
+          print(f"本次合并新增 {added} 条，总条数 {total + added} 条，写入 {out_path}")
           PY
       - name: Quality check
         run: python3 quality_check.py data/batches/batch-${{ inputs.seed_offset }}.jsonl --sample 5 || true
@@ -134,8 +135,11 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A data/
           if git diff --cached --quiet; then
-            echo "no new entries"
+            echo "无新增，不提交。"
           else
             git commit -m "data: generate knowledge entries (model=${{ inputs.model }} shards=${{ inputs.shards }} limit=${{ inputs.limit }})"
-            git push
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin main && git push && break
+              echo "push conflict, retry $i"; sleep 10
+            done
           fi

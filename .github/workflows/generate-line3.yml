@@ -144,5 +144,8 @@ jobs:
             echo "无新增，不提交。"
           else
             git commit -m "data: generate knowledge entries (model=${{ inputs.model }} shards=${{ inputs.shards }} limit=${{ inputs.limit }})"
-            git push
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin main && git push && break
+              echo "push conflict, retry $i"; sleep 10
+            done
           fi
